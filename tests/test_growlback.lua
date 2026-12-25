@@ -20,7 +20,7 @@ SlashCmdList = {}
 GrowlBackDB = { nearby = true }
 C_ChatInfo = { PerformEmote = function(token, target) sent[#sent + 1] = {token, target} end }
 C_Timer = { After = function(_, fn) queued[#queued + 1] = fn end }
-C_AddOns = { GetAddOnMetadata = function() return "1.2.1-beta.1" end }
+C_AddOns = { GetAddOnMetadata = function() return "1.2.1" end }
 Settings = { RegisterAddOnCategory = noOp, RegisterCanvasLayoutCategory = noOp }
 function CreateFrame()
     local f = setmetatable({}, {__index = function() return noOp end})

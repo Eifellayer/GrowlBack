@@ -24,7 +24,7 @@ Ever wished your shapeshifted druid would automatically let people know they sho
 
 Type `/growlback` or `/knurrback` to configure the add-on. Use `/growlback preview` to check example reactions without sending a real emote.
 
-**Compatibility:** Designed for the WoW Forever 1.60.1 client (interface 16001). Other editions are not verified. The project is currently a beta.
+**Compatibility:** Designed for the WoW Forever 1.60.1 client (interface 16001). Other editions are not verified.
 
 ### Deutsch
 

@@ -19,7 +19,7 @@ A small World of Warcraft Forever add-on for playful emote reactions. When someo
 
 Extract the release ZIP so `GrowlBack/GrowlBack.toc` sits under the Forever client's `Interface/AddOns` directory. Enable the add-on in the client. Type `/growlback` (or `/knurrback`) to open preferences. `/growlback preview` simulates example emotes without sending anything; `/growlback status` prints settings. `/growlback test` sends a real growl, and `/growlback log` shows the latest local diagnostic entries.
 
-Built for the WoW Forever 1.60.1 client (interface 16001). Compatibility with other editions is not established. The 1.2.1 beta adds diagnostics and removes nearby reactions; the updated beta still needs in-game verification.
+Built for the WoW Forever 1.60.1 client (interface 16001). Compatibility with other editions is not established. Version 1.2.1 adds diagnostics and removes nearby reactions.
 
 ## Deutsch
 
