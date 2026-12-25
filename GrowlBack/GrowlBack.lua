@@ -484,7 +484,6 @@ local function addSettingsPage()
 end
 
 SLASH_GROWLBACK1 = "/growlback"
-SLASH_GROWLBACK2 = "/knurrback"
 SlashCmdList.GROWLBACK = function(input)
     local command = input:lower():match("^%s*(%S*)")
     if command == "on" or command == "an" or command == "off" or command == "aus" then

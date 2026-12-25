@@ -20,7 +20,7 @@ SlashCmdList = {}
 GrowlBackDB = { nearby = true }
 C_ChatInfo = { PerformEmote = function(token, target) sent[#sent + 1] = {token, target} end }
 C_Timer = { After = function(_, fn) queued[#queued + 1] = fn end }
-C_AddOns = { GetAddOnMetadata = function() return "1.2.1" end }
+C_AddOns = { GetAddOnMetadata = function() return "1.2.2" end }
 Settings = { RegisterAddOnCategory = noOp, RegisterCanvasLayoutCategory = noOp }
 function CreateFrame()
     local f = setmetatable({}, {__index = function() return noOp end})
@@ -32,6 +32,7 @@ assert(loadfile("GrowlBack/GrowlBack.lua"))("GrowlBack")
 assert(eventFrame, "chat event not registered")
 eventFrame.handler(eventFrame, "ADDON_LOADED", "GrowlBack")
 local db = GrowlBackDB
+assert(SLASH_GROWLBACK1 == "/growlback" and SLASH_GROWLBACK2 == nil, "only one chat command")
 assert(db.debug == false and db.nearby == nil, "defaults and migration")
 local function emit(english, german, name, guid)
     eventFrame.handler(eventFrame, "CHAT_MSG_TEXT_EMOTE", de and german or english, name,

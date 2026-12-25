@@ -15,15 +15,17 @@ A small World of Warcraft Forever add-on for playful emote reactions. When someo
 - English and German localization. Optional local diagnostic log, off by default on fresh installations.
 - No external services or dependencies.
 
+<img src="assets/screenshot-chat.png" alt="Chat: a player licks the druid, one second later the druid growls at them" width="640">
+
 ## Install & use
 
-Extract the release ZIP so `GrowlBack/GrowlBack.toc` sits under the Forever client's `Interface/AddOns` directory. Enable the add-on in the client. Type `/growlback` (or `/knurrback`) to open preferences. `/growlback preview` simulates example emotes without sending anything; `/growlback status` prints settings. `/growlback test` sends a real growl, and `/growlback log` shows the latest local diagnostic entries.
+Extract the release ZIP so `GrowlBack/GrowlBack.toc` sits under the Forever client's `Interface/AddOns` directory. Enable the add-on in the client. Type `/growlback` to open preferences. `/growlback preview` simulates example emotes without sending anything; `/growlback status` prints settings. `/growlback test` sends a real growl, and `/growlback log` shows the latest local diagnostic entries.
 
-Built for the WoW Forever 1.60.1 client (interface 16001). Compatibility with other editions is not established. Version 1.2.1 adds diagnostics and removes nearby reactions.
+Built for the WoW Forever 1.60.1 client (interface 16001). Compatibility with other editions is not established.
 
 ## Deutsch
 
-Streichel mich und ich knurre zurück! Growl Back reagiert auf Emotes anderer Spieler, die unmittelbar deinem Charakter gelten. Du legst die Antworten fest, kannst tierische Laute auf Tiergestalten begrenzen und Pausen einstellen. Emotes ohne Ziel oder zwischen anderen Spielern werden ignoriert. Öffne die Einstellungen mit `/growlback` oder `/knurrback`. Mit `/growlback vorschau` kannst du Beispiel-Emotes ohne echte Chat-Antwort testen. Das Debug-Log bleibt lokal auf deinem Rechner; es kann Spielernamen und auf dich gerichtete sowie eigene Emote-Texte enthalten, wenn du es einschaltest.
+Streichel mich und ich knurre zurück! Growl Back reagiert auf Emotes anderer Spieler, die unmittelbar deinem Charakter gelten. Du legst die Antworten fest, kannst tierische Laute auf Tiergestalten begrenzen und Pausen einstellen. Emotes ohne Ziel oder zwischen anderen Spielern werden ignoriert. Öffne die Einstellungen mit `/growlback`. Mit `/growlback vorschau` kannst du Beispiel-Emotes ohne echte Chat-Antwort testen. Das Debug-Log bleibt lokal auf deinem Rechner; es kann Spielernamen und auf dich gerichtete sowie eigene Emote-Texte enthalten, wenn du es einschaltest.
 
 ## Development and release
 

@@ -10,6 +10,8 @@
 
 **Logo:** `assets/logo.png`
 
+**Screenshots:** `assets/screenshot-chat.png`
+
 ## Description
 
 **Pet the druid. Risk the growl.**
@@ -22,7 +24,7 @@ Ever wished your shapeshifted druid would automatically let people know they sho
 - React only to emotes directed at your own character, leaving unrelated interactions alone.
 - English and German localization, no other add-ons required.
 
-Type `/growlback` or `/knurrback` to configure the add-on. Use `/growlback preview` to check example reactions without sending a real emote.
+Type `/growlback` to configure the add-on. Use `/growlback preview` to check example reactions without sending a real emote.
 
 **Compatibility:** Designed for the WoW Forever 1.60.1 client (interface 16001). Other editions are not verified.
 
@@ -30,6 +32,6 @@ Type `/growlback` or `/knurrback` to configure the add-on. Use `/growlback previ
 
 **Wer eine Raubkatze streichelt, muss mit einem Knurren rechnen!**
 
-Growl Back antwortet automatisch auf Streicheln und weitere Emotes, die deinem Charakter gelten. Stelle selbst ein, wie dein Charakter reagiert, wie lange er zwischen Antworten wartet und ob tierische Laute nur in Tiergestalt abgegeben werden. Emotes ohne Ziel oder zwischen anderen Spielern werden ignoriert. Einstellungen: `/growlback` oder `/knurrback`.
+Growl Back antwortet automatisch auf Streicheln und weitere Emotes, die deinem Charakter gelten. Stelle selbst ein, wie dein Charakter reagiert, wie lange er zwischen Antworten wartet und ob tierische Laute nur in Tiergestalt abgegeben werden. Emotes ohne Ziel oder zwischen anderen Spielern werden ignoriert. Einstellungen: `/growlback`.
 
 Unabhängiges Fan-Add-on. Keine Verbindung zu Blizzard oder den Verantwortlichen des Forever-Clients.

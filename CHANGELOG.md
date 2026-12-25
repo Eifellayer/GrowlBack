@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.2
+
+- Remove the second chat command. `/growlback` is the only command.
+
 ## 1.2.1
 
 - Add `/growlback status` and a read-only `/growlback preview` plus a UI button.
