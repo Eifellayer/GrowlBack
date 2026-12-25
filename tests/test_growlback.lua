@@ -25,7 +25,7 @@ Settings = { RegisterAddOnCategory = noOp, RegisterCanvasLayoutCategory = noOp }
 function CreateFrame()
     local f = setmetatable({}, {__index = function() return noOp end})
     function f:RegisterEvent(event) if event == "CHAT_MSG_TEXT_EMOTE" then eventFrame = self end end
-    function f:SetScript(name, fn) if name == "OnEvent" then self.handler = fn end end end
+    function f:SetScript(name, fn) if name == "OnEvent" then self.handler = fn end end
     return f
 end
 assert(loadfile("GrowlBack/GrowlBack.lua"))("GrowlBack")
