@@ -1,0 +1,87 @@
+name: Test and package Growl Back
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test-package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Lua 5.1
+        run: sudo apt-get update && sudo apt-get install -y lua5.1
+      - name: Syntax and regression tests
+        run: |
+          luac5.1 -p GrowlBack/GrowlBack.lua
+          lua5.1 tests/test_growlback.lua enUS
+          lua5.1 tests/test_growlback.lua deDE
+      - name: Create addon-only ZIP
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^## Version: //p' GrowlBack/GrowlBack.toc | tr -d '\r')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-][a-zA-Z0-9.]+)?$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "Tag does not match TOC version"; exit 1
+          fi
+          mkdir -p dist staging/GrowlBack
+          cp GrowlBack/GrowlBack.lua GrowlBack/GrowlBack.toc LICENSE staging/GrowlBack/
+          (cd staging && zip -r "../dist/GrowlBack-$version.zip" GrowlBack)
+          unzip -t "dist/GrowlBack-$version.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: GrowlBack-addon
+          path: dist/*.zip
+
+  publish:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: test-package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: GrowlBack-addon
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          zip="dist/GrowlBack-${GITHUB_REF_NAME#v}.zip"
+          flags=()
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$zip" --verify-tag "${flags[@]}" --notes-file CHANGELOG.md
+          fi
+      - name: Upload to CurseForge if configured
+        env:
+          CF_TOKEN: ${{ secrets.CURSEFORGE_API_TOKEN }}
+          CF_PROJECT: ${{ vars.CURSEFORGE_PROJECT_ID }}
+          CF_GAME_VERSION_ID: ${{ vars.CURSEFORGE_GAME_VERSION_ID }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$CF_TOKEN" || -z "$CF_PROJECT" || -z "$CF_GAME_VERSION_ID" ]]; then
+            echo "CurseForge not configured; uploaded to GitHub only."
+            exit 0
+          fi
+          [[ "$CF_PROJECT" =~ ^[0-9]+$ && "$CF_GAME_VERSION_ID" =~ ^[0-9]+$ ]]
+          version="${GITHUB_REF_NAME#v}"
+          kind=release
+          if [[ "$version" == *-beta* ]]; then kind=beta; elif [[ "$version" == *-* ]]; then kind=alpha; fi
+          export VERSION="$version" RELEASE_KIND="$kind"
+          metadata="$(python3 -c 'import json,os; print(json.dumps({"displayName":"Growl Back "+os.environ["VERSION"],"releaseType":os.environ["RELEASE_KIND"],"gameVersions":[int(os.environ["CF_GAME_VERSION_ID"])],"changelog":open("CHANGELOG.md").read(),"changelogType":"markdown"}))')"
+          curl --fail-with-body --silent --show-error \
+            --header "X-Api-Token: $CF_TOKEN" \
+            --form "metadata=$metadata" \
+            --form "file=@dist/GrowlBack-$version.zip" \
+            "https://wow.curseforge.com/api/projects/$CF_PROJECT/upload-file"
