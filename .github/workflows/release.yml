@@ -10,6 +10,10 @@ on:
         description: 'Publish the tested TOC version from main to GitHub and CurseForge'
         type: boolean
         default: false
+      retry_curseforge_upload:
+        description: 'Retry only CurseForge upload of the existing GitHub release for the TOC version (after a failed upload)'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,7 +67,7 @@ jobs:
             python3 -c 'import json,os,sys; v=[x for x in json.load(sys.stdin) if x.get("name")==os.environ["CF_GAME_VERSION"]]; assert len(v)==1, "Game version missing or ambiguous"; print("Verified CurseForge version:",v[0]["name"],"ID",v[0]["id"])'
 
   publish:
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release)
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.publish_release || inputs.retry_curseforge_upload))
     needs: test-package
     runs-on: ubuntu-latest
     permissions:
@@ -74,7 +78,17 @@ jobs:
         with:
           name: GrowlBack-addon
           path: dist
+      - name: Download existing GitHub release for CurseForge retry
+        if: github.event_name == 'workflow_dispatch' && inputs.retry_curseforge_upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^## Version: //p' GrowlBack/GrowlBack.toc | tr -d '\r')"
+          gh release download "v$version" --pattern "GrowlBack-$version.zip" --dir dist --clobber
+          unzip -t "dist/GrowlBack-$version.zip"
       - name: Publish GitHub release
+        if: github.event_name != 'workflow_dispatch' || !inputs.retry_curseforge_upload
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -120,6 +134,6 @@ jobs:
           metadata="$(python3 -c 'import json,os; print(json.dumps({"displayName":"Growl Back "+os.environ["VERSION"],"releaseType":os.environ["RELEASE_KIND"],"gameVersions":[int(os.environ["CF_GAME_VERSION_ID"])],"changelog":open("CHANGELOG.md").read(),"changelogType":"markdown"}))')"
           curl --fail-with-body --silent --show-error \
             --header "X-Api-Token: $CF_TOKEN" \
-            --form "metadata=$metadata" \
+            --form-string "metadata=$metadata" \
             --form "file=@dist/GrowlBack-$version.zip" \
             "https://wow.curseforge.com/api/projects/$CF_PROJECT/upload-file"
