@@ -3,7 +3,7 @@
 ## Author: EifelLayer
 ## Notes: Growls back when another player pets you and answers other emotes.
 ## Notes-deDE: Knurrt zurück, wenn dich jemand streichelt, und antwortet auf andere Emotes.
-## Version: 1.2.2
+## Version: 1.3.0
 ## IconTexture: Interface\Icons\Ability_Druid_CatForm
 ## SavedVariables: GrowlBackDB
 

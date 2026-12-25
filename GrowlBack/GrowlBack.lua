@@ -6,6 +6,8 @@ local function T(english, deutsch) return german and deutsch or english end
 
 local DEFAULTS = {
     enabled = true, others = true, formOnly = false, sparePetted = true, pause = 10, debug = false, -- opt-in for new installations
+    purrFriends = true,     -- purr instead of growling at guild members and friends
+    people = {},            -- { name, trigger, answer }: answers for single players, they come before everything else
     answers = {},           -- [trigger] = emote token or "" for none; only what differs from TRIGGERS
 }
 local DELAY = 1             -- seconds until the answer, so it reads like a reaction
@@ -73,6 +75,9 @@ local ANIMAL_FORMS = { [1] = true, [3] = true, [4] = true, [5] = true, [8] = tru
 
 local db
 -- Petting has a cooldown of its own, so that a wave never costs the growl.
+local TRIGGER_BY_KEY, TRIGGER_PLACE = {}, {}
+for i, trigger in ipairs(TRIGGERS) do TRIGGER_BY_KEY[trigger.key], TRIGGER_PLACE[trigger.key] = trigger, i end
+
 local lastGrowl, lastOther  -- time of the last answer to petting and to other emotes
 local answered = {}         -- [player and answer] = time
 local pettedByMe = {}       -- lower case first names, until logout or /reload
@@ -154,6 +159,73 @@ end
 
 local function answerTo(trigger) return db.answers[trigger.key] or trigger.answer end
 
+-- Lower case, also for the accented Latin letters that string.lower leaves alone.
+local function fold(name)
+    return (name:lower():gsub("\195([\128-\158])", function(letter)
+        return letter ~= "\151" and "\195" .. string.char(letter:byte() + 32) or nil
+    end))
+end
+
+-- The answer chosen for this very player. A first name alone fits everybody called that, so the longest name wins.
+-- The sentence holds the full name even where the sender comes without the surname.
+local function personalAnswer(trigger, text, sender)
+    local first = firstName(sender)
+    if not first then return end
+    text = fold(text)
+    local at = text:find(fold(first), 1, true)
+    if not at then return end
+    text = text:sub(at)
+    local best
+    for _, person in ipairs(db.people) do
+        local name = fold(person.name)
+        if person.trigger == trigger.key and text:sub(1, #name) == name and text:find("^[%s%p]", #name + 1)
+            and (not best or #person.name > #best.name) then best = person end
+    end
+    return best and best.answer
+end
+
+-- The results of these calls can be secret or missing; then the player counts as a stranger.
+local function ask(func, ...)
+    if not func then return end
+    local ok, value = pcall(func, ...)
+    if not ok then log("friend check: " .. tostring(value)) return end
+    if value == nil or isSecret(value) then return end
+    return value
+end
+
+local function inMyGuild(guid)
+    for i = 1, GetNumGuildMembers() do
+        local member = select(17, GetGuildRosterInfo(i))
+        if not isSecret(member) and member == guid then return true end
+    end
+    -- Somebody new may be missing from the list: ask for a fresh one for the next time.
+    C_GuildInfo.GuildRoster()
+    return false
+end
+
+local function battleNetFriend(guid)
+    local account = C_BattleNet.GetAccountInfoByGUID(guid)
+    if not account or isSecret(account) or isSecret(account.isFriend) or isSecret(account.isBattleTagFriend) then return false end
+    return account.isFriend or account.isBattleTagFriend
+end
+
+-- "guild" or "friend" in the language of the player; nil for strangers. Goes by the ID, not by the name.
+local function relation(guid)
+    if type(guid) ~= "string" then return end
+    if IsInGuild() and ask(inMyGuild, guid) then return T("guild", "Gilde") end
+    if ask(C_FriendList and C_FriendList.IsFriend, guid) or ask(battleNetFriend, guid) then return T("friend", "Freund") end
+end
+
+-- The answer for this player, and why it differs from the usual one: "list", "friend" or nil.
+local function chooseAnswer(trigger, text, sender, guid)
+    local token = personalAnswer(trigger, text, sender)
+    if token then return token, "list", T("my list", "meine Liste") end
+    token = answerTo(trigger)
+    local known = token == "GROWL" and db.purrFriends and relation(guid)
+    if known then return "PURR", "friend", known end
+    return token
+end
+
 -- Why this answer is not given right now; nil when it is fine.
 local function whyQuiet(token)
     if not db.enabled then return T("switched off", "ausgeschaltet") end
@@ -179,14 +251,14 @@ local function perform(token, name)
 end
 
 -- Why this emote gets no answer; nil when it does.
-local function whyNoAnswer(trigger, token, sender, addressed)
+local function whyNoAnswer(trigger, token, sender, addressed, special)
     local petting = trigger.key == "PET"
     if not addressed then return T("not at me", "gilt nicht mir") end
-    if not petting and not db.others then return T("other emotes are switched off", "andere Emotes sind ausgeschaltet") end
+    if not petting and not db.others and special ~= "list" then return T("other emotes are switched off", "andere Emotes sind ausgeschaltet") end
     if token == "" then return T("no answer chosen", "keine Antwort gewählt") end
     local why = whyQuiet(token)
     if why then return why end
-    if petting and pettedBefore(sender) then return T("I petted this player before", "habe ich vorher selbst gestreichelt") end
+    if petting and not special and pettedBefore(sender) then return T("I petted this player before", "habe ich vorher selbst gestreichelt") end
 end
 
 local function onEmote(text, sender, guid)
@@ -207,8 +279,10 @@ local function onEmote(text, sender, guid)
         return
     end
 
-    local token, petting = answerTo(trigger), trigger.key == "PET"
-    local why = whyNoAnswer(trigger, token, sender, addressed)
+    local petting = trigger.key == "PET"
+    local token, special, known = chooseAnswer(trigger, text, sender, guid)
+    if known then text = text .. " (" .. known .. ")" end
+    local why = whyNoAnswer(trigger, token, sender, addressed, special)
     local left = pauseLeft(petting)
     if not why and left > 0 then why = T("cooldown, %d s left", "Pause, noch %d s"):format(math.ceil(left)) end
     local key, now = sender .. token, GetTime()
@@ -222,7 +296,7 @@ local function onEmote(text, sender, guid)
     if petting then lastGrowl = now else lastOther = now end
     answered[key] = now
     C_Timer.After(DELAY, function()
-        local changed = whyNoAnswer(trigger, token, sender, addressed)
+        local changed = whyNoAnswer(trigger, token, sender, addressed, special)
         if changed then log(T("no answer after all: ", "doch keine Antwort: ") .. changed) return end
         -- The emote finds players nearby by their first name alone.
         perform(token, firstName(sender))
@@ -245,6 +319,8 @@ local function onOff(value) return value and T("on", "an") or T("off", "aus") en
 local function showStatus()
     say(T("Enabled", "Aktiv") .. ": " .. onOff(db.enabled)
         .. " | " .. T("Others", "Andere Emotes") .. ": " .. onOff(db.others)
+        .. " | " .. T("Purr at friends", "Freunde anschnurren") .. ": " .. onOff(db.purrFriends)
+        .. " | " .. T("Special answers", "Eigene Antworten") .. ": " .. #db.people
         .. " | " .. T("Debug log", "Debug-Log") .. ": " .. onOff(db.debug)
         .. " | " .. T("Cooldown", "Pause") .. ": " .. db.pause .. " s")
 end
@@ -264,8 +340,8 @@ local function preview()
         if not trigger then
             say(text .. " — " .. T("unknown emote", "unbekanntes Emote"))
         else
-            local token = answerTo(trigger)
-            local reason = whyNoAnswer(trigger, token, "Exampleplayer", addressed)
+            local token, special = chooseAnswer(trigger, text, T("Exampleplayer", "Beispielspieler"))
+            local reason = whyNoAnswer(trigger, token, "Exampleplayer", addressed, special)
             local left = pauseLeft(trigger.key == "PET")
             if not reason and left > 0 then reason = T("cooldown, %d s left", "Pause, noch %d s"):format(math.ceil(left)) end
             say(text .. " — " .. (reason or (T("would answer: ", "würde antworten: ") .. ANSWER_NAMES[token])))
@@ -277,14 +353,16 @@ end
 ------------------------------------------------------------------------
 -- window
 ------------------------------------------------------------------------
-local WIDTH, HEIGHT = 440, 548
+local WIDTH, HEIGHT = 520, 548
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local GOLD, LIGHT = { 1, 0.82, 0 }, { 1, 1, 1 }
 local RED, RED_HOVER, CHOSEN = { 0.42, 0.05, 0.03, 1 }, { 0.60, 0.09, 0.05, 1 }, { 0.45, 0.34, 0.10, 1 }
 
 local window
-local page = "general"      -- "general", "answers" or "pick"
-local picking               -- the trigger whose answer is being chosen
+local page = "general"      -- "general", "answers", "people", "pick" (an answer) or "emote" (what to react to)
+local picking               -- what is being chosen: title, get(), set(value), back = page to return to
+local PEOPLE_ROWS = 8
+local peoplePage = 1
 local refreshers = {}
 local function onRefresh(func) refreshers[#refreshers + 1] = func end
 local function refresh() for _, func in ipairs(refreshers) do func() end end
@@ -358,12 +436,12 @@ end
 local function generalPage(parent)
     check(parent, T("Growl Back switched on", "Growl Back eingeschaltet"), "enabled", -104)
     check(parent, T("Answer other emotes too, not only petting", "Auch auf andere Emotes antworten, nicht nur aufs Streicheln"), "others", -138)
-    write(parent, T("Only reacts to emotes directed at you.", "Reagiert nur auf Emotes, die dir gelten."), 24, -177, "GameFontHighlightSmall", nil, 392)
+    write(parent, T("Only reacts to emotes directed at you.", "Reagiert nur auf Emotes, die dir gelten."), 24, -177, "GameFontHighlightSmall", nil, WIDTH - 48)
 
     write(parent, T("Growl when?", "Wann knurren?"), 24, -218)
-    button(parent, T("Always", "Immer"), 140, -212, 100, function() db.formOnly = false end, function() return not db.formOnly end)
-    button(parent, T("Only in animal form", "Nur in Tierform"), 248, -212, 168, function() db.formOnly = true end, function() return db.formOnly end)
-    local explained = write(parent, "", 140, -244, "GameFontHighlightSmall", nil, 276)
+    button(parent, T("Always", "Immer"), 200, -212, 100, function() db.formOnly = false end, function() return not db.formOnly end)
+    button(parent, T("Only in animal form", "Nur in Tierform"), 308, -212, 188, function() db.formOnly = true end, function() return db.formOnly end)
+    local explained = write(parent, "", 200, -244, "GameFontHighlightSmall", nil, 296)
     onRefresh(function()
         explained:SetText(db.formOnly and T("Growls as an animal, not in your normal shape.", "Knurrt als Tier, aber nicht in normaler Gestalt.")
             or T("Growls as an animal and in your normal shape.", "Knurrt als Tier und auch in normaler Gestalt."))
@@ -371,19 +449,19 @@ local function generalPage(parent)
     check(parent, T("Not at players I petted myself", "Nicht bei Spielern, die ich selbst gestreichelt habe"), "sparePetted", -274)
 
     write(parent, T("Cooldown after an answer", "Pause nach jeder Antwort"), 24, -320)
-    button(parent, "-", 248, -314, 30, function() stepPause(false) end)
-    local seconds = write(parent, "", 282, -320, nil, GOLD, 60)
+    button(parent, "-", 308, -314, 30, function() stepPause(false) end)
+    local seconds = write(parent, "", 342, -320, nil, GOLD, 60)
     seconds:SetJustifyH("CENTER")
     onRefresh(function() seconds:SetText(db.pause .. " s") end)
-    button(parent, "+", 346, -314, 30, function() stepPause(true) end)
+    button(parent, "+", 406, -314, 30, function() stepPause(true) end)
     write(parent, T("Counts separately for petting and for all other emotes.", "Zählt fürs Streicheln und für alle anderen Emotes getrennt."),
-        24, -346, "GameFontHighlightSmall", nil, 392)
+        24, -346, "GameFontHighlightSmall", nil, WIDTH - 48)
 
     check(parent, T("Write debug log for my emote reactions", "Debug-Log für eigene Emote-Reaktionen"), "debug", -376)
-    button(parent, T("Growl now", "Jetzt knurren"), 24, -418, 190, test)
-    button(parent, T("Show log in the chat", "Log im Chat zeigen"), 222, -418, 194, showLog)
+    button(parent, T("Growl now", "Jetzt knurren"), 24, -418, 232, test)
+    button(parent, T("Show log in the chat", "Log im Chat zeigen"), 264, -418, 232, showLog)
 
-    button(parent, T("Dry-run preview", "Vorschau ohne Emote"), 24, -450, 392, preview)
+    button(parent, T("Dry-run preview", "Vorschau ohne Emote"), 24, -450, WIDTH - 48, preview)
 
     local state = write(parent, "", 24, -495, nil, GOLD, WIDTH - 48)
     local wait = 0
@@ -397,11 +475,18 @@ end
 
 local function answersPage(parent)
     write(parent, T("When somebody uses this on me:", "Wenn das jemand bei mir macht:"), 24, -98, "GameFontHighlightSmall")
-    write(parent, T("I answer with:", "antworte ich mit:"), 236, -98, "GameFontHighlightSmall")
+    write(parent, T("I answer with:", "antworte ich mit:"), 296, -98, "GameFontHighlightSmall")
     for i, trigger in ipairs(TRIGGERS) do
         local y = -118 - (i - 1) * 25
         write(parent, T(trigger.en, trigger.de), 24, y - 4)
-        local _, label = button(parent, "", 232, y, 184, function() picking, page = trigger, "pick" end, nil, 23)
+        local _, label = button(parent, "", 292, y, 204, function()
+            page = "pick"
+            picking = {
+                title = T("My answer to: ", "Meine Antwort auf: ") .. T(trigger.en, trigger.de), back = "answers",
+                get = function() return answerTo(trigger) end,
+                set = function(token) db.answers[trigger.key] = token end,
+            }
+        end, nil, 23)
         onRefresh(function() label:SetText(ANSWER_NAMES[answerTo(trigger)]) end)
     end
 end
@@ -416,24 +501,155 @@ local function knownEmotes()
     return count > 0 and known or nil
 end
 
+-- A page of buttons, three in a row, that sets what is being picked.
+local function choicePage(parent, name, choices)
+    local title = write(parent, "", 24, -104, nil, GOLD, WIDTH - 48)
+    onRefresh(function() if picking then title:SetText(picking.title) end end)
+    for i, choice in ipairs(choices) do
+        local value = choice[1]
+        local frame = button(parent, choice[2], 24 + (i - 1) % 3 * 158, -134 - math.floor((i - 1) / 3) * 32, 156, function()
+            picking.set(value)
+            page = picking.back
+        end, function() return page == name and picking.get() == value end)
+        onRefresh(function() frame:SetShown(page ~= name or not picking.taken or not picking.taken(value)) end)
+    end
+    button(parent, T("Back", "Zurück"), 24, -478, 156, function() page = picking.back end)
+end
+
 local function pickPage(parent)
-    local title = write(parent, "", 24, -104, nil, GOLD, 392)
-    onRefresh(function()
-        if picking then title:SetText(T("My answer to: ", "Meine Antwort auf: ") .. T(picking.en, picking.de)) end
-    end)
-    local known, place = knownEmotes(), 0
-    local function offer(token)
-        button(parent, ANSWER_NAMES[token], 24 + place % 3 * 132, -134 - math.floor(place / 3) * 32, 128, function()
-            db.answers[picking.key] = token
-            page = "answers"
-        end, function() return picking ~= nil and answerTo(picking) == token end)
-        place = place + 1
-    end
+    local known, choices = knownEmotes(), {}
     for _, answer in ipairs(ANSWERS) do
-        if not known or known[answer[1]] then offer(answer[1]) end
+        if not known or known[answer[1]] then choices[#choices + 1] = { answer[1], ANSWER_NAMES[answer[1]] } end
     end
-    offer("")
-    button(parent, T("Back", "Zurück"), 24, -478, 128, function() page = "answers" end)
+    choices[#choices + 1] = { "", ANSWER_NAMES[""] }
+    choicePage(parent, "pick", choices)
+end
+
+local function emotePage(parent)
+    local choices = {}
+    for i, trigger in ipairs(TRIGGERS) do choices[i] = { trigger.key, T(trigger.en, trigger.de) } end
+    choicePage(parent, "emote", choices)
+end
+
+-- Whether another line already covers this emote of the same player.
+local function hasLine(name, key, except)
+    for _, person in ipairs(db.people) do
+        if person ~= except and person.trigger == key and fold(person.name) == fold(name) then return true end
+    end
+    return false
+end
+
+local function addPerson(name)
+    name = name:gsub("%s+", " "):gsub("^ ", ""):gsub(" $", "")
+    if name == "" then return false end
+    local person
+    for _, trigger in ipairs(TRIGGERS) do
+        if not hasLine(name, trigger.key) then
+            person = { name = name, trigger = trigger.key, answer = trigger.key == "PET" and "PURR" or answerTo(trigger) }
+            break
+        end
+    end
+    if not person then say(name .. T(" already has a line for every emote.", " hat schon eine Zeile für jedes Emote.")) return false end
+    table.insert(db.people, person)
+    table.sort(db.people, function(a, b)
+        local first, second = fold(a.name), fold(b.name)
+        if first ~= second then return first < second end
+        return TRIGGER_PLACE[a.trigger] < TRIGGER_PLACE[b.trigger]
+    end)
+    for i, other in ipairs(db.people) do
+        if other == person then peoplePage = math.ceil(i / PEOPLE_ROWS) end
+    end
+    return true
+end
+
+-- The full name of the targeted player. In this game the second value is the surname.
+local function targetName()
+    if not UnitExists("target") or not UnitIsPlayer("target") then return end
+    local first, surname = UnitName("target")
+    if isSecret(first) or isSecret(surname) or type(first) ~= "string" then return end
+    return type(surname) == "string" and surname ~= "" and first .. " " .. surname or first
+end
+
+local function personLine(parent, row)
+    local y = -244 - (row - 1) * 27
+    local line = CreateFrame("Frame", nil, parent)
+    line:SetPoint("TOPLEFT", 0, 0)
+    line:SetSize(WIDTH, 1)
+    local function person() return db.people[(peoplePage - 1) * PEOPLE_ROWS + row] end
+    local name = write(line, "", 24, y - 6, nil, nil, 158)
+    name:SetWordWrap(false)
+    local _, emote = button(line, "", 188, y, 150, function()
+        local chosen = person()
+        page = "emote"
+        picking = {
+            title = chosen.name .. T(": react to what?", ": Worauf reagieren?"), back = "people",
+            get = function() return chosen.trigger end,
+            set = function(key) chosen.trigger = key end,
+            taken = function(key) return hasLine(chosen.name, key, chosen) end,
+        }
+    end, nil, 25)
+    local _, answer = button(line, "", 342, y, 124, function()
+        local chosen = person()
+        page = "pick"
+        picking = {
+            title = chosen.name .. ", " .. T(TRIGGER_BY_KEY[chosen.trigger].en, TRIGGER_BY_KEY[chosen.trigger].de) .. T(": my answer", ": meine Antwort"),
+            back = "people",
+            get = function() return chosen.answer end,
+            set = function(token) chosen.answer = token end,
+        }
+    end, nil, 25)
+    button(line, "x", 470, y, 26, function() table.remove(db.people, (peoplePage - 1) * PEOPLE_ROWS + row) end, nil, 25)
+    onRefresh(function()
+        local shown = person()
+        line:SetShown(shown ~= nil)
+        if not shown then return end
+        name:SetText(shown.name)
+        emote:SetText(T(TRIGGER_BY_KEY[shown.trigger].en, TRIGGER_BY_KEY[shown.trigger].de))
+        answer:SetText(ANSWER_NAMES[shown.answer])
+    end)
+end
+
+local function peoplePageContent(parent)
+    check(parent, T("Purr at guild members and friends instead of growling", "Gilde und Freunde anschnurren statt anknurren"), "purrFriends", -96)
+
+    write(parent, T("Special answers for single players", "Eigene Antworten für einzelne Spieler"), 24, -136, nil, GOLD)
+    local input = box("EditBox", parent, 24, -156, 220, 26)
+    input:SetFontObject("ChatFontNormal")
+    input:SetTextInsets(8, 8, 0, 0)
+    input:SetAutoFocus(false)
+    input:SetMaxLetters(60)
+    local function add()
+        if addPerson(input:GetText()) then input:SetText("") end
+        input:ClearFocus()
+    end
+    input:SetScript("OnEnterPressed", function() add() refresh() end)
+    input:SetScript("OnEscapePressed", function() input:ClearFocus() end)
+    button(parent, T("Add", "Hinzufügen"), 250, -156, 110, add)
+    button(parent, T("Add my target", "Mein Ziel"), 366, -156, 130, function()
+        local name = targetName()
+        if name then addPerson(name) else say(T("target a player first.", "Nimm zuerst einen Spieler ins Ziel.")) end
+    end)
+    write(parent, T("Type a name or target a player. The first name is enough. These lines come before guild and friends.",
+        "Name eintippen oder Spieler ins Ziel nehmen. Der Vorname reicht. Diese Zeilen gehen vor Gilde und Freunden."),
+        24, -188, "GameFontHighlightSmall", nil, WIDTH - 48)
+
+    write(parent, T("Player", "Spieler"), 24, -226, "GameFontHighlightSmall", GOLD)
+    write(parent, T("does this to me", "macht das bei mir"), 192, -226, "GameFontHighlightSmall", GOLD)
+    write(parent, T("I answer with", "ich antworte mit"), 346, -226, "GameFontHighlightSmall", GOLD)
+    -- Runs before the lines are filled, so removing the last line of a page leads to the page before.
+    onRefresh(function() peoplePage = math.max(1, math.min(peoplePage, math.ceil(#db.people / PEOPLE_ROWS))) end)
+    for row = 1, PEOPLE_ROWS do personLine(parent, row) end
+
+    local back = button(parent, "<", 188, -470, 30, function() peoplePage = peoplePage - 1 end)
+    local number = write(parent, "", 222, -476, nil, GOLD, 76)
+    number:SetJustifyH("CENTER")
+    local forward = button(parent, ">", 302, -470, 30, function() peoplePage = peoplePage + 1 end)
+    onRefresh(function()
+        local pages = math.ceil(#db.people / PEOPLE_ROWS)
+        back:SetShown(peoplePage > 1)
+        forward:SetShown(peoplePage < pages)
+        number:SetText(pages > 1 and peoplePage .. " / " .. pages or "")
+    end)
 end
 
 local function createWindow()
@@ -454,9 +670,12 @@ local function createWindow()
 
     write(window, "Growl Back", 24, -22, "GameFontNormalLarge", GOLD)
     button(window, "x", WIDTH - 50, -18, 26, function() window:Hide() end)
-    button(window, T("General", "Allgemein"), 24, -56, 190, function() page = "general" end, function() return page == "general" end)
-    button(window, T("Answers", "Antworten"), 222, -56, 194, function() page = "answers" end, function() return page ~= "general" end)
-    for name, fill in pairs({ general = generalPage, answers = answersPage, pick = pickPage }) do
+    button(window, T("General", "Allgemein"), 24, -56, 154, function() page = "general" end, function() return page == "general" end)
+    button(window, T("Answers", "Antworten"), 183, -56, 154, function() page = "answers" end,
+        function() return page == "answers" or page == "pick" and picking.back == "answers" end)
+    button(window, T("Players", "Spieler"), 342, -56, 154, function() page = "people" end,
+        function() return page == "people" or page == "emote" or page == "pick" and picking.back == "people" end)
+    for name, fill in pairs({ general = generalPage, answers = answersPage, people = peoplePageContent, pick = pickPage, emote = emotePage }) do
         local parent = CreateFrame("Frame", nil, window)
         parent:SetPoint("TOPLEFT", 0, 0)
         parent:SetSize(WIDTH, HEIGHT)
@@ -521,6 +740,11 @@ frame:SetScript("OnEvent", function(_, event, ...)
         for key, token in pairs(db.answers) do
             if not ANSWER_NAMES[token] then db.answers[key] = nil end
         end
+        for i = #db.people, 1, -1 do
+            local person = db.people[i]
+            if type(person) ~= "table" or type(person.name) ~= "string" or not TRIGGER_BY_KEY[person.trigger]
+                or not ANSWER_NAMES[person.answer] then table.remove(db.people, i) end
+        end
         db.log = type(db.log) == "table" and db.log or {}
         db.samples = type(db.samples) == "table" and db.samples or {}
         db.sampleCount = 0
@@ -528,6 +752,7 @@ frame:SetScript("OnEvent", function(_, event, ...)
         -- The window works without it, should this client build its settings differently.
         local ok, problem = pcall(addSettingsPage)
         if not ok then log("settings page: " .. tostring(problem)) end
+        if IsInGuild() then ask(C_GuildInfo.GuildRoster) end
         log(T("loaded, version ", "geladen, Version ") .. tostring(C_AddOns and C_AddOns.GetAddOnMetadata(ADDON, "Version")))
     elseif db then
         local text, sender = ...
