@@ -5,6 +5,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish the tested TOC version from main to GitHub and CurseForge'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -58,7 +63,7 @@ jobs:
             python3 -c 'import json,os,sys; v=[x for x in json.load(sys.stdin) if x.get("name")==os.environ["CF_GAME_VERSION"]]; assert len(v)==1, "Game version missing or ambiguous"; print("Verified CurseForge version:",v[0]["name"],"ID",v[0]["id"])'
 
   publish:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release)
     needs: test-package
     runs-on: ubuntu-latest
     permissions:
@@ -74,13 +79,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          zip="dist/GrowlBack-${GITHUB_REF_NAME#v}.zip"
+          version="$(sed -n 's/^## Version: //p' GrowlBack/GrowlBack.toc | tr -d '\r')"
+          tag="v$version"
+          zip="dist/GrowlBack-$version.zip"
           flags=()
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$zip" --clobber
+          if [[ "$tag" == *-* ]]; then flags+=(--prerelease); fi
+          if gh release view "$tag" >/dev/null 2>&1; then
+            existing_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)"
+            if [[ "$existing_sha" != "$(git rev-parse HEAD)" ]]; then
+              echo "Release tag points at a different commit. Increment the TOC version first."; exit 1
+            fi
+            gh release upload "$tag" "$zip" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" "$zip" --verify-tag "${flags[@]}" --notes-file CHANGELOG.md
+            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+              gh release create "$tag" "$zip" --verify-tag "${flags[@]}" --title "Growl Back $version" --notes-file CHANGELOG.md
+            else
+              gh release create "$tag" "$zip" --target "$GITHUB_SHA" "${flags[@]}" --title "Growl Back $version" --notes-file CHANGELOG.md
+            fi
           fi
       - name: Upload to CurseForge if configured
         env:
@@ -98,7 +113,7 @@ jobs:
             python3 -c 'import json,os,sys; v=[x for x in json.load(sys.stdin) if x.get("name")==os.environ["CF_GAME_VERSION"]]; assert len(v)==1, "Game version missing or ambiguous"; print(v[0]["id"])')"
           [[ "$CF_GAME_VERSION_ID" =~ ^[0-9]+$ ]]
           export CF_GAME_VERSION_ID
-          version="${GITHUB_REF_NAME#v}"
+          version="$(sed -n 's/^## Version: //p' GrowlBack/GrowlBack.toc | tr -d '\r')"
           kind=release
           if [[ "$version" == *-beta* ]]; then kind=beta; elif [[ "$version" == *-* ]]; then kind=alpha; fi
           export VERSION="$version" RELEASE_KIND="$kind"
